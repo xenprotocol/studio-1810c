@@ -55,6 +55,7 @@ _ensure_pyusb()
 
 VID = 0x194F
 PID_1810C = 0x010C
+PID_1824C = 0x010D
 MODEL_1810C = 0x1194F010C  # (VID << 16 | PID) | 0x100000000, as UC encodes it
 
 # ---- control requests -------------------------------------------------------
@@ -102,6 +103,33 @@ MUTE = 0
 OUT_PAIRS = ["Main", "Line 1/2", "Line 3/4", "S/PDIF",
              "Out 4", "Out 5", "Out 6", "Out 7", "Out 8"]
 
+# The 1824c speaks the same protocol with the same 36 matrix inputs, but has nine
+# output pairs instead of four (kernel mixer_s1810c.c, snd_s1810c_init_mixer_maps:
+# DAW 1/2 -> Line 1/2 ... DAW 17/18 -> ADAT 7/8). Line 1/2 also feeds the main outs.
+OUT_PAIRS_1824C = ["Line 1/2 (Main)", "Line 3/4", "Line 5/6", "Line 7/8", "S/PDIF",
+                   "ADAT 1/2", "ADAT 3/4", "ADAT 5/6", "ADAT 7/8"]
+
+# pid -> (name, output pair names, pairs in use, short id for config/meter lookup)
+MODELS = {
+    PID_1810C: ("Studio 1810c", OUT_PAIRS, 4, "1810c"),
+    PID_1824C: ("Studio 1824c", OUT_PAIRS_1824C, 9, "1824c"),
+}
+
+
+def detect_pid():
+    """The PID of the first supported interface that is plugged in (1810c if none)."""
+    try:
+        import usb.core
+        for pid in MODELS:
+            if usb.core.find(idVendor=VID, idProduct=pid) is not None:
+                return pid
+    except Exception:
+        pass
+    for pid in MODELS:  # no usb access yet: ALSA still knows what is plugged in
+        if alsa_card(pid) is not None:
+            return pid
+    return PID_1810C
+
 
 def db_to_raw(db):
     """Slider dB -> 2**24 * 10**(dB/20). 0 dB = 0x1000000, -inf = 0."""
@@ -133,7 +161,11 @@ class DryRun(Exception):
 
 
 class Dev:
-    def __init__(self, pid=PID_1810C, dry_run=False, verbose=False, echo=None):
+    def __init__(self, pid=None, dry_run=False, verbose=False, echo=None):
+        pid = pid or (PID_1810C if dry_run else detect_pid())
+        self.pid = pid
+        self.model, self.pair_names, self.n_pairs, self.model_id = MODELS.get(
+            pid, MODELS[PID_1810C])
         self.dry = dry_run
         self.verbose = verbose
         self.echo = verbose if echo is None else echo
@@ -236,7 +268,8 @@ class Dev:
         self.cmd(SEL_DEVICE, 0, 0, ctl_id, 1 if value else 0)
 
     def reset_routing(self, in_count=36, pairs=len(OUT_PAIRS)):
-        """Kernel-equivalent wiring: outputs at unity, DAW 1-8 -> Main/Line/SPDIF,
+        """Kernel-equivalent wiring: outputs at unity, DAW pairs -> output pairs in
+        order (1810c: DAW 1-8 -> Main/Line/SPDIF; 1824c: DAW 1-18 -> the nine pairs),
         every other matrix cell muted."""
         for pair in range(pairs):
             for side in ("L", "R"):
@@ -245,7 +278,7 @@ class Dev:
             for ch in range(in_count):
                 for side in ("L", "R"):
                     self.set_mixer(ch, pair, side, MUTE)
-        for pair in range(4):
+        for pair in range(self.n_pairs):
             left = 18 + 2 * pair
             self.set_mixer(left, pair, "L", UNIT_0DB)
             self.set_mixer(left + 1, pair, "R", UNIT_0DB)
@@ -263,10 +296,19 @@ def parse_input(s):
     raise SystemExit("unknown input %r (try: analog1, spdif1, adat3, daw2, or 0-35)" % s)
 
 
-def parse_pair(s):
+def parse_pair(s, names=None):
     s = s.strip().lower().replace(" ", "")
     if s.isdigit():
         return int(s)
+    if names is not None and names is not OUT_PAIRS:
+        for i, n in enumerate(names):
+            k = n.lower().replace(" ", "").split("(")[0]          # "line1/2", "s/pdif", "adat1/2"
+            if s in (k, k.replace("line", ""), k.replace("s/pdif", "spdif")):
+                return i
+        if s == "main":
+            return 0
+        raise SystemExit("unknown output pair %r (%s, or 0-%d)"
+                         % (s, ", ".join(names), len(names) - 1))
     table = {"main": 0, "1/2": 1, "line1/2": 1, "3/4": 2, "line3/4": 2,
              "spdif": 3, "5/6": 4, "line5/6": 4}
     if s not in table:
@@ -287,8 +329,14 @@ def fmt_state(fields):
           "diff to map the rest.")
 
 
-def alsa_card(pid=PID_1810C):
-    """Card index whose usbid matches our VID:PID, or None."""
+def alsa_card(pid=None):
+    """Card index whose usbid matches our VID:PID (any supported model if None), or None."""
+    if pid is None:
+        for p in MODELS:
+            c = alsa_card(p)
+            if c is not None:
+                return c
+        return None
     want = "%04x:%04x" % (VID, pid)
     for path in sorted(glob.glob("/proc/asound/card*/usbid")):
         try:
@@ -309,12 +357,32 @@ def amixer_run(card, *args):
         return ""
 
 
-def alsa_value(numid, card=None):
-    """Read an ALSA control value, parsed from the ': values=N' line only."""
+def alsa_numid(fragment, card=None):
+    """numid of the kernel control whose name contains `fragment`, or None. The
+    numbers differ per model (1824c: no headphone A/B control, a mono switch, the
+    clock selector first), so callers look controls up by name."""
     import re
+    out = amixer_run(card if card is not None else alsa_card(), "controls")
+    for m in re.finditer(r"numid=(\d+),iface=\w+,name='([^']*)'", out):
+        if fragment.lower() in m.group(2).lower():
+            return int(m.group(1))
+    return None
+
+
+def alsa_value(numid, card=None):
+    """Read an ALSA control value, parsed from the ': values=N' line only.
+    `numid` may be a control-name fragment ("Line 1/2 Source", "Clock Source")."""
+    import re
+    if isinstance(numid, str):
+        numid = alsa_numid(numid, card)
+        if numid is None:
+            return None
     out = amixer_run(card if card is not None else alsa_card(), "cget", "numid=%d" % numid)
-    m = re.search(r"^\s*:\s*values=(\d+)", out, re.M)
-    return int(m.group(1)) if m else None
+    m = re.search(r"^\s*:\s*values=(\w+)", out, re.M)
+    if not m:
+        return None
+    v = m.group(1).lower()
+    return {"on": 1, "off": 0}.get(v, int(v) if v.isdigit() else None)
 
 
 def doctor(dev, pid):
@@ -371,7 +439,8 @@ def main(argv=None):
     ap = argparse.ArgumentParser(
         prog="uc1810c",
         description="Studio 1810c mixer/switch control for Linux (vendor USB protocol).")
-    ap.add_argument("--pid", type=lambda s: int(s, 0), default=PID_1810C)
+    ap.add_argument("--pid", type=lambda s: int(s, 0), default=None,
+                    help="USB product id (default: whichever supported interface is plugged in)")
     ap.add_argument("--dry-run", action="store_true", help="print transfers, send nothing")
     ap.add_argument("-v", "--verbose", action="store_true", help="hex-dump every transfer")
     sub = ap.add_subparsers(dest="cmd", required=True)
@@ -422,7 +491,7 @@ def main(argv=None):
         return ("L", "R") if s in ("LR", "both") else (s,)
 
     if args.cmd == "doctor":
-        doctor(dev, args.pid)
+        doctor(dev, dev.pid)
 
     elif args.cmd == "state":
         f = dev.read_state()
@@ -433,21 +502,21 @@ def main(argv=None):
 
     elif args.cmd == "mix":
         ch = parse_input(args.input)
-        pair = parse_pair(args.pair)
+        pair = parse_pair(args.pair, dev.pair_names)
         lvl = db_to_raw(args.db)
         if ch > 35:
             raise SystemExit("input channel out of range (0-35)")
         for s in sides(args.side):
             dev.set_mixer(ch, pair, s, lvl)
         print("%s -> %s [%s] = %.2f dB (raw %#x)"
-              % (input_name(ch), OUT_PAIRS[pair], args.side, args.db, lvl))
+              % (input_name(ch), dev.pair_names[pair], args.side, args.db, lvl))
 
     elif args.cmd == "out":
-        pair = parse_pair(args.pair)
+        pair = parse_pair(args.pair, dev.pair_names)
         lvl = db_to_raw(args.db)
         for s in sides(args.side):
             dev.set_output(pair, s, lvl)
-        print("%s [%s] = %.2f dB (raw %#x)" % (OUT_PAIRS[pair], args.side, args.db, lvl))
+        print("%s [%s] = %.2f dB (raw %#x)" % (dev.pair_names[pair], args.side, args.db, lvl))
 
     elif args.cmd == "switch":
         ctl = {"48v": CTL_48V_SW, "line": CTL_LINE_SW, "ab": CTL_AB_SW,
@@ -463,8 +532,8 @@ def main(argv=None):
     elif args.cmd == "verify":
         print("0xA0 round-trip check (our write -> device -> state read)")
         ok = True
-        for label, ctl, field, numid in (("headphone A/B", CTL_AB_SW, ST_AB, 7),
-                                         ("line 1/2 source", CTL_LINE_SW, ST_LINE, 4)):
+        for label, ctl, field, numid in (("headphone A/B", CTL_AB_SW, ST_AB, "A/B"),
+                                         ("line 1/2 source", CTL_LINE_SW, ST_LINE, "Line 1/2 Source")):
             for value in (1, 0):
                 dev.set_switch(ctl, value)
                 import time

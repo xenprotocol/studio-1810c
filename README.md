@@ -4,7 +4,8 @@
 
 ![The Studio 1810c mixer running on Linux](docs/meters.png)
 
-The Studio 1810c is an 18-in / 8-out USB audio interface. On Windows and macOS,
+The Studio 1810c is an 18-in / 8-out USB audio interface (the Studio 1824c, its
+bigger sibling with eight line outputs and ADAT out, is supported too). On Windows and macOS,
 Universal Control gives you an 18×10 routing matrix, output faders, front-panel
 switch control and clock status. On Linux, `snd-usb-audio` streams the audio
 beautifully and exposes **five** switches. Everything else — the part that makes
@@ -119,7 +120,8 @@ Channel numbering (from the kernel driver's usbmon captures):
 
 ```
 inputs   0-7   analog 1-8      8-9   S/PDIF     10-17 ADAT 1-8     18-35 DAW 1-18
-pairs    0 Main   1 Line 1/2   2 Line 3/4   3 S/PDIF   4-8 (1824c ADAT)
+pairs    1810c: 0 Main   1 Line 1/2   2 Line 3/4   3 S/PDIF
+         1824c: 0 Line 1/2 (main)  1 Line 3/4  2 Line 5/6  3 Line 7/8  4 S/PDIF  5-8 ADAT 1/2-7/8
 gains    0 = -inf        0x1000000 = 0 dB       2**24 * 10**(dB/20)
 ```
 
@@ -176,8 +178,10 @@ Being straight about this, because you will notice:
 - **Clock status semantics are unresolved.** `0xA4` answers, but returns an
   all-zero status word for internal, S/PDIF and ADAT alike — the encoding is
   unknown, so the UI reports only what it can prove.
-- **Only the 1810c is tested.** The 1824 and 1824c share the protocol family (same
-  vendor ID, adjacent PIDs) and should work, but nobody has verified them.
+- **Tested on the 1810c and the 1824c.** The 1824c (firmware 3.11) was verified on
+  Ubuntu 26.04.1 LTS (kernel 7.0.0, PipeWire 1.6.2): state read, `verify` PASS, the
+  mixer with all nine output pairs. The 1824 (USB-B) shares the protocol family
+  but is untested and still refused.
 - **No DSP effects control.** The DSP parameter block was located in the binary,
   but the interface stalls every read shape tried.
 
@@ -185,8 +189,8 @@ Being straight about this, because you will notice:
 
 | | |
 |---|---|
-| Interface | PreSonus / Fender Studio 1810c (`194f:010c`) |
-| Other Studio models | **Refused by design.** The 1824 (`194f:0107`) and 1824c (`194f:010d`) have a different matrix size; the app names the device it found and writes nothing rather than putting levels in the wrong cells. Supporting them needs their own layout tables. |
+| Interface | PreSonus / Fender Studio 1810c (`194f:010c`) and Studio 1824c (`194f:010d`, nine output pairs); the app detects which one is plugged in |
+| Other Studio models | **Refused by design.** The 1824 (`194f:0107`) is not mapped or tested; the app names the device it found and writes nothing rather than putting levels in the wrong cells. |
 | Distributions | Any with GTK 3 + WebKitGTK and Python 3.8+; `.deb` for Ubuntu 22.04+, RPM for Fedora 40, `PKGBUILD` for Arch |
 | Screen | Adapts down to 1024×680; strips shrink below 1500 px so a 1366×768 laptop still shows the master faders |
 | Kernel | Stock `snd-usb-audio`; no patching, no modules unloaded |
@@ -265,10 +269,13 @@ You probably arrived from one of these. They all lead here:
 - **"Fender Studio 1810c Linux support"** — Fender bought PreSonus; the device is
   the same one, with the same USB identity.
 
-**Is this my interface?** The Studio 1810c enumerates as `194f:010c`. If `lsusb`
-shows that, this is for your hardware. The Studio 1824 and 1824c (`194f:0107`,
-`194f:010d`) have a different matrix size and are refused by name — nothing is
-written to them.
+**Is this my interface?** The Studio 1810c enumerates as `194f:010c` and the
+Studio 1824c as `194f:010d`. If `lsusb` shows either, this is for your hardware.
+The Studio 1824 (`194f:0107`) is refused by name — nothing is written to it.
+
+**1824c power button red?** It means the interface is not talking to a computer.
+If `lsusb` shows nothing at all when it is plugged in, try another USB cable first:
+a charge-only cable gives exactly this.
 
 ## Credit
 

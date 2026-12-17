@@ -2,7 +2,7 @@
 Type=Application
 Name=Studio 1810c
 GenericName=Audio interface mixer
-Comment=Control the PreSonus / Fender Studio 1810c mixer
+Comment=Control the PreSonus / Fender Studio 1810c and 1824c mixer
 Exec=studio-1810c
 Icon=studio-1810c
 Terminal=false

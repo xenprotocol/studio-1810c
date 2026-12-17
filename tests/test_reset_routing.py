@@ -12,6 +12,7 @@ import unittest
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 import ucd          # noqa: E402
+import uc1810c as uc  # noqa: E402
 
 
 class FakeDev:
@@ -33,7 +34,10 @@ def bare_surface():
 
 
 class ResetRouting(unittest.TestCase):
+    PID = uc.PID_1810C
+
     def setUp(self):
+        ucd.configure(self.PID)        # module state: never the interface that happens to be plugged in
         self.s = bare_surface()
         self.applied = self.s.reset_routing()
 
@@ -51,7 +55,7 @@ class ResetRouting(unittest.TestCase):
         self.assertEqual(len(strips), 36 * len(ucd.PAIR_NAMES))
         open_cells = {k for k, v in strips.items() if not v["mute"]}
         expected = {"%d:%d" % (pair, 18 + 2 * pair + side)
-                    for pair in range(4) for side in (0, 1)}
+                    for pair in range(ucd.N_PAIRS) for side in (0, 1)}
         self.assertEqual(open_cells, expected)
         for key in expected:
             self.assertEqual(strips[key]["level_db"], 0.0)
@@ -68,3 +72,18 @@ class ResetRouting(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main(verbosity=1)
+
+
+class ResetRouting1824c(ResetRouting):
+    """Nine output pairs: DAW 1/2 -> Line 1/2 ... DAW 17/18 -> ADAT 7/8 (kernel mixer_s1810c.c)."""
+    PID = uc.PID_1824C
+
+    def test_all_nine_pairs_get_their_daw_pair(self):
+        self.assertEqual(ucd.N_PAIRS, 9)
+        open_cells = {k for k, v in self.s.state["strips"].items() if not v["mute"]}
+        self.assertIn("8:34", open_cells)
+        self.assertIn("8:35", open_cells)
+
+
+if __name__ == "__main__":
+    unittest.main()

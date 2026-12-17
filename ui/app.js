@@ -1,8 +1,8 @@
 /* Studio 1810c control surface - UI logic.
    State lives in the daemon; this file renders it and writes changes back. */
 
-const PAIR_NAMES = ["Main", "Line 1/2", "Line 3/4", "S/PDIF", "Out 4", "Out 5", "Out 6", "Out 7", "Out 8"];
-const VISIBLE_PAIRS = 4;
+let PAIR_NAMES = ["Main", "Line 1/2", "Line 3/4", "S/PDIF", "Out 4", "Out 5", "Out 6", "Out 7", "Out 8"];
+let VISIBLE_PAIRS = 4;  // from /api/info: 1810c 4, 1824c 9
 
 /* dB <-> fader travel. Piecewise so the useful range gets the travel. */
 const CURVE = [[0, -96], [0.15, -60], [0.35, -30], [0.6, -12], [0.85, 0], [1, 10]];
@@ -548,6 +548,13 @@ function applyInfo(info) {
   state.error = info.error;
   state.meterMeta = info.meters || {};
   state.meterPairs = (info.meters && info.meters.output_pairs) || [];
+  if (info.pairs && info.pairs.length) PAIR_NAMES = info.pairs.map((p) => p.name);
+  if (info.visible_pairs) VISIBLE_PAIRS = info.visible_pairs;
+  if (info.model) {
+    const mark = document.querySelector(".brand__mark");
+    if (mark) mark.textContent = info.model.replace("Studio ", "");
+    document.title = info.model + " - control surface";
+  }
 
   if (info.device) {
     setChip($("#chip-link"), "connected", "ok");
@@ -645,8 +652,8 @@ async function boot() {
   $("#reset-routing").addEventListener("click", async () => {
     const ok = window.confirm(
       "Reset the routing to the default wiring?\n\n" +
-      "All matrix cells are muted, then DAW 1/2 goes to Main, 3/4 to Line 1/2, " +
-      "5/6 to Line 3/4 and 7/8 to S/PDIF, at 0 dB.\n\n" +
+      "All matrix cells are muted, then each DAW pair goes to the output pair of the same " +
+      "position (DAW 1/2 to " + PAIR_NAMES[0] + ", 3/4 to " + PAIR_NAMES[1] + ", and so on), at 0 dB.\n\n" +
       "Your saved values in this window are replaced. This writes to the device now.");
     if (!ok) return;
     const btn = $("#reset-routing");

@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """The app must refuse the other Studio models, and say which one it found.
 
-The 1824 and 1824c have a different matrix size, so writing the 1810c layout to
+The 1824 (USB-B) is not mapped yet, so writing the 1810c layout to
 one would land levels in the wrong cells. Refusing is correct; refusing silently
 is what makes people think the app is broken.
 """
@@ -33,9 +33,11 @@ class DeviceGuard(unittest.TestCase):
         self.assertIn("0107", note)
         self.assertIn("nothing was written", note)
 
-    def test_names_the_1824c(self):
+    def test_the_1824c_is_supported_not_refused(self):
+        # same protocol, nine output pairs (uc.MODELS); no refusal note
         self.plug(0x010D)
-        self.assertIn("Studio 1824c", ucd.other_interface_note())
+        self.assertIsNone(ucd.other_interface_note())
+        self.assertEqual(uc.detect_pid(), 0x010D)
 
     def test_silent_when_nothing_is_plugged(self):
         usb.core.find = lambda **kw: None

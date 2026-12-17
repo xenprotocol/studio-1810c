@@ -31,7 +31,7 @@ FRAMES = 512                  # per read block
 HOLD_S = 0.20                 # peak hold
 RELEASE_DB_S = 14.0           # how fast the bar falls
 FLOOR_DB = -96.0
-DEVICE_HINT = os.environ.get("UC_METER_DEVICE", "Studio_1810c")
+DEVICE_HINT = os.environ.get("UC_METER_DEVICE", "PreSonus_Studio_18")  # 1810c and 1824c
 
 # The kernel exposes the 8 playback channels with generic surround positions:
 #   PCM 1/2 = FL/FR, 3/4 = FC/LFE, 5/6 = RL/RR, 7/8 = FLC/FRC
